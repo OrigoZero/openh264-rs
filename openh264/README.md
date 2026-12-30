@@ -73,14 +73,14 @@ Test results on various platforms:
 Tested on a Ryzen 9 7950X3D, Windows 11, single threaded de- and encoding:
 
 ```text,ignore
--- Default --
+-- Plain C++ --
 test decode_yuv_single_1920x1080     ... bench:   5,696,370.00 ns/iter (+/- 1,892,038.50)
 test decode_yuv_single_512x512_cabac ... bench:   1,103,065.00 ns/iter (+/- 49,763.50)
 test decode_yuv_single_512x512_cavlc ... bench:   1,358,595.00 ns/iter (+/- 52,667.00)
 test encode_1920x1080_from_yuv       ... bench:  23,720,860.00 ns/iter (+/- 1,610,097.00)
 test encode_512x512_from_yuv         ... bench:   3,954,905.00 ns/iter (+/- 566,698.00)
 
--- If `nasm` available --
+-- Vector code, as x86-64 and ARM builds run --
 test decode_yuv_single_1920x1080     ... bench:   2,799,800.00 ns/iter (+/- 291,731.25)
 test decode_yuv_single_512x512_cabac ... bench:     532,370.00 ns/iter (+/- 33,115.00)
 test decode_yuv_single_512x512_cavlc ... bench:   1,038,490.00 ns/iter (+/- 56,953.25)
@@ -126,7 +126,7 @@ test convert_rgb8_to_yuv_512x512     ... bench:      52,333.59 ns/iter (+/- 4,81
 
 - **Can I get a performance boost?**
 
-    - Make sure you have the command `nasm` somewhere in your PATH for your current platform (should be a single, standalone executable you don't even need to install). If found by `build.rs` it should be used automatically for an up to 3x speed boost for encoding / decoding.
+    - Nothing to install: the x86-64 vector code ships assembled (`openh264-sys2/assembled/`, made by `scripts/assemble_x86.py`).
     - Also compile your project with `target-cpu=native` for a 3x speed boost for YUV-to-RGB conversion (e.g., check our `.cargo/config.toml` how you can easily do that for your project. Note this only works if you are an application, not a library wrapping us).
 
 

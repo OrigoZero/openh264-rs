@@ -67,6 +67,39 @@ pub mod libloading {
     }
 }
 
+/// The vector instruction sets whose routines the built-in codec runs on this CPU, by name.
+///
+/// OpenH264 fills an encoder's and a decoder's function tables from the CPU features `WelsCPUFeatureDetect`
+/// reads, which answers none in a build that holds no vector routines. An empty answer says the codec runs its
+/// plain C++.
+#[cfg(feature = "source")]
+#[must_use]
+pub fn vector_paths() -> Vec<&'static str> {
+    // The bits of `cpu_core.h`, whose AVX2 bit is there only in a build that holds the AVX2 routines.
+    const X86: &[(u32, &str)] = &[
+        (0x0000_0008, "sse2"),
+        (0x0000_0200, "ssse3"),
+        (0x0000_0020, "sse4.1"),
+        (0x0000_0400, "sse4.2"),
+        (0x0004_0000, "avx2"),
+    ];
+    const ARM: &[(u32, &str)] = &[(0x0000_0004, "neon")];
+
+    unsafe extern "C" {
+        fn WelsCPUFeatureDetect(pNumberOfLogicProcessors: *mut c_int) -> u32;
+    }
+
+    let names = if cfg!(any(target_arch = "x86", target_arch = "x86_64")) {
+        X86
+    } else if cfg!(any(target_arch = "arm", target_arch = "aarch64")) {
+        ARM
+    } else {
+        &[]
+    };
+    let bits = unsafe { WelsCPUFeatureDetect(std::ptr::null_mut()) };
+    names.iter().filter(|x| bits & x.0 != 0).map(|x| x.1).collect()
+}
+
 /// API surface using built-in source.
 ///
 /// This API surface should _just work_ once compiled. Depending on your commercial, legal and geographic situation, and the H.264 features you use,

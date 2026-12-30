@@ -1180,8 +1180,10 @@ void WelsDeblockingMb (PDqLayer pCurDqLayer, PDeblockingFilter  pFilter, int32_t
     } else {
       * (uint32_t*)nBS[1][0] = 0;
     }
-    //SKIP MB_16x16 or others
-    if (IS_SKIP (iCurMbType)) {
+    // A skipped macroblock has no coefficients and one motion, so nothing to filter inside it. The one
+    // exception is B_Skip whose direct motion comes in 8x8 blocks: their motion can differ, and the edges
+    // between them are filtered as those of any other 8x8 macroblock.
+    if (IS_SKIP (iCurMbType) && !IS_Inter_8x8 (iCurMbType)) {
       * (uint32_t*)nBS[0][1] = * (uint32_t*)nBS[0][2] = * (uint32_t*)nBS[0][3] =
                                  * (uint32_t*)nBS[1][1] = * (uint32_t*)nBS[1][2] = * (uint32_t*)nBS[1][3] = 0;
     } else {

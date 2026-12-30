@@ -125,138 +125,67 @@ mod source_build {
         }
     }
 
-    #[derive(Debug)]
-    struct NasmConfiguration {
-        /// Extension for assembly files
-        asm_extension: String,
-        /// Directory to add to asm include path
-        include_dir: String,
-        /// Exclude asm files from compilation
-        /// Used to prevent compilation of assembly files included by other assembly files
-        asm_exclude: String,
-        /// A C++ define used to identify the assembly platform
-        cpp_define: String,
-        /// An assembly define used to select sub-platforms
-        asm_platform_define: String,
-        /// Whether to prefix symbols with an underscore
-        prefix_symbols: bool,
-    }
+    /// The digest of every NASM source, as `scripts/assemble_x86.py` states it in `assembled/SOURCES`:
+    /// 64-bit FNV-1a over each source's path under `upstream/codec` and its bytes, in path order, carriage
+    /// returns left out.
+    fn nasm_source_digest() -> String {
+        let root = "upstream/codec";
+        let mut names: Vec<String> = glob_import(root, ".asm", "\0")
+            .iter()
+            .map(|x| x[root.len() + 1..].replace('\\', "/"))
+            .collect();
+        names.sort();
 
-    impl NasmConfiguration {
-        fn find(target: Target) -> Option<Self> {
-            use TargetArch::*;
-            use TargetFamily::*;
-            use TargetOs::*;
-
-            match target.arch {
-                X86_64 | X86 => {}
-                _ => return None,
+        let mut value = 0xcbf2_9ce4_8422_2325_u64;
+        for name in names {
+            let content = std::fs::read(Path::new(root).join(&name)).unwrap();
+            let content = content.iter().filter(|x| **x != b'\r');
+            for byte in name.as_bytes().iter().chain(&[0]).chain(content).chain(&[0]) {
+                value = (value ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3);
             }
-
-            // this function basically repeats what is done across several included makefiles in the `build` directory of the upstream
-
-            let asm_extension = match target.arch {
-                X86_64 | X86 => ".asm",
-                _ => return None,
-            };
-
-            let asm_dir = match target.arch {
-                X86_64 | X86 => "x86",
-                _ => return None,
-            };
-
-            let asm_exclude = match target.arch {
-                X86_64 | X86 => "asm_inc.asm",
-                _ => return None,
-            };
-
-            // CPP defines to inform which assembly symbols to use.
-            let cpp_define = match target.arch {
-                X86_64 | X86 => "X86_ASM",
-                _ => return None,
-            };
-
-            // A special define needed for some platforms.
-            let asm_platform_define = match target.arch {
-                X86_64 => match target.family {
-                    Unix => "UNIX64",
-                    TargetFamily::Windows => "WIN64",
-                    _ => return None,
-                },
-                X86 => "X86_32",
-                _ => return None,
-            };
-
-            // Prefix symbols exported from assembly with an underscore on x86/x86_64 macOS and x86 Windows.
-            let prefix_underscores = matches!(
-                target,
-                Target {
-                    os: Macos,
-                    arch: X86_64 | X86,
-                    ..
-                } | Target {
-                    os: TargetOs::Windows,
-                    arch: X86,
-                    ..
-                }
-            );
-
-            Some(Self {
-                asm_extension: asm_extension.to_string(),
-                include_dir: asm_dir.to_string(),
-                asm_exclude: asm_exclude.to_string(),
-                cpp_define: cpp_define.to_string(),
-                asm_platform_define: asm_platform_define.to_string(),
-                prefix_symbols: prefix_underscores,
-            })
         }
+        format!("{value:016x}")
     }
 
-    #[allow(unused)]
-    fn try_compile_nasm(target: &Target, cc_build_command: &mut Build, root: &str) {
-        if std::env::var("OPENH264_NO_ASM").is_ok() {
-            println!("NASM compilation disabled by environment variable.");
-            return;
-        }
-
-        let Some(config) = NasmConfiguration::find(*target) else {
-            println!("No NASM configuration found for target, not using any assembly.\nTarget: {target:?}");
-            return;
+    /// Adds the assembled x86 vector code of a sub-library to its build.
+    ///
+    /// The objects are in the repository, assembled from the NASM sources under `upstream/` by
+    /// `scripts/assemble_x86.py`, so no host needs an assembler. A target they do not fit ends the build:
+    /// the codec would otherwise run its plain C++ with nothing saying so.
+    fn add_x86_vector_code(target: &Target, cc_build: &mut Build, name: &str) {
+        let format = match (target.arch, target.family, target.os) {
+            (TargetArch::X86_64, _, TargetOs::Windows) => "win64",
+            (TargetArch::X86_64, _, TargetOs::Macos | TargetOs::Ios) => "macho64",
+            (TargetArch::X86_64, TargetFamily::Unix, _) => "elf64",
+            (TargetArch::X86 | TargetArch::X86_64, _, _) => panic!(
+                "OpenH264's vector code is assembled for x86-64 Linux, Android, BSD, macOS and Windows, and {target:?} is \
+                 none of them. Add its object format to scripts/assemble_x86.py and to this match."
+            ),
+            _ => return,
         };
 
-        // Try to compile NASM targets
-        let mut nasm_build = nasm_rs::Build::new();
-        let mut nasm_build = nasm_build.include(format!("upstream/codec/common/{}/", config.include_dir));
-        nasm_build = nasm_build.define(&config.asm_platform_define, None);
-        if config.prefix_symbols {
-            nasm_build = nasm_build.define("PREFIX", None);
-        }
+        let stated = std::fs::read_to_string("assembled/SOURCES").expect("assembled/SOURCES states the assembled sources");
+        let digest = nasm_source_digest();
+        assert_eq!(
+            stated.trim(),
+            digest,
+            "the objects in openh264-sys2/assembled were made from other sources than the .asm files under \
+             openh264-sys2/upstream. Run scripts/assemble_x86.py and commit what it writes."
+        );
 
-        // Run `nasm` and store result.
-        // TODO: is it a good idea to "silently" disable assembly if this fails?
-        let Ok(object_files) = nasm_build
-            .files(glob_import(root, &config.asm_extension, &config.asm_exclude))
-            .compile_objects()
-        else {
-            println!("Failed to compile NASM files, not using any assembly.");
-            return;
-        };
-
-        // This here only _EXTENDS_ the build command we got passed, it doesn't
-        // _RUN_ any build command on its own (we still invoked `nasm` above
-        // though).
-        cc_build_command.define(&config.cpp_define, None);
-
-        for object in &object_files {
-            cc_build_command.object(object);
-        }
+        let objects = glob_import(format!("assembled/{format}/{name}"), ".o", "\0");
+        assert!(!objects.is_empty(), "assembled/{format}/{name} holds no object");
+        cc_build.objects(objects);
+        // The function tables of the C++ sources reach the vector code through these.
+        cc_build.define("X86_ASM", None);
+        cc_build.define("HAVE_AVX2", None);
     }
 
     /// Builds an OpenH264 sub-library and adds it to the project.
     fn compile_and_add_openh264_static_lib(target: &Target, name: &str, root: &str, suffix: &str, includes: &[&str]) {
         let mut cc_build = cc::Build::new();
 
-        try_compile_nasm(target, &mut cc_build, root);
+        add_x86_vector_code(target, &mut cc_build, name);
 
         cc_build
             .include("upstream/codec/api/wels/")
@@ -278,8 +207,12 @@ mod source_build {
             cc_build.flag_if_supported("-fstack-protector-all");
         }
 
-        // cl.exe cannot assemble .S files.
-        // TODO: generalize try_compile_nasm and invoke armasm64.exe.
+        // cl.exe cannot assemble the NEON sources.
+        assert!(
+            !matches!((target.os, target.arch), (TargetOs::Windows, TargetArch::Arm | TargetArch::Aarch64)),
+            "OpenH264's NEON sources (.S) are not assembled for Windows by this build, and the codec would run \
+             its plain C++ with nothing saying so. {target:?}"
+        );
         if !matches!(target.os, TargetOs::Windows) {
             match target.arch {
                 TargetArch::Arm => {
@@ -314,6 +247,11 @@ mod source_build {
     }
 
     pub fn compile() {
+        // `cc` names the environment it reads, and from the first such line on cargo watches what is named alone.
+        for source in ["build.rs", "upstream", "assembled"] {
+            println!("cargo:rerun-if-changed={source}");
+        }
+
         let target = Target::from_env();
 
         compile_and_add_openh264_static_lib(&target, "common", "upstream/codec/common", ".", &[]);

@@ -15,3 +15,4 @@
 *.mk linguist-detectable=false
 *.c linguist-detectable=false
 *.toml text eol=lf
+*.o binary
